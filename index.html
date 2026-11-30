@@ -58,7 +58,8 @@
   <button id="connBtn">연결</button>
   <button id="disconnBtn" class="gray" style="display:none">연결 끊기</button>
   <div class="row" style="margin-top:8px"><span class="k"><span class="dot" id="dot"></span>브로커</span><span class="v" id="connState">대기 중</span></div>
-  <div class="row"><span class="k"><span class="dot" id="boardDot"></span>ESP32 보드</span><span class="v" id="boardState">–</span></div>
+  <div class="row"><span class="k"><span class="dot" id="boardDot"></span>보드(기울기·LED)</span><span class="v" id="boardState">–</span></div>
+  <div class="row"><span class="k"><span class="dot" id="doorDot"></span>출입문 노드</span><span class="v" id="doorState">–</span></div>
   <div class="row"><span class="k">지연(latency)</span><span class="v" id="latency">– ms</span></div>
   <div class="row"><span class="k">수신 속도</span><span class="v" id="rate">0 /s</span></div>
   <div id="payload">아직 받은 값이 없습니다.</div>
@@ -97,6 +98,7 @@ const T_SENSOR = `khu/pcomp/${ID}/sensor`;        // 보드 → 트윈 (과제 �
 const T_CMD    = `khu/pcomp/${ID}/cmd`;           // 트윈 → 보드 (과제 ②)
 const T_BOARD  = `khu/pcomp/${ID}/twin/status`;   // 보드 online/offline (retain + LWT)
 const T_DOOR   = `khu/pcomp/${ID}/door/state`;    // 출입문 노드 0/1 (retain)
+const T_DOOR_ST = `khu/pcomp/${ID}/door/status`;  // 출입문 노드 online/offline (retain + LWT)
 const DOOR_OPEN_VALUE = '1';                      // 리드 스위치가 오면 실제 방향 확인할 것
 const SEND_MS = 200;                              // cmd 발행은 200ms에 한 번까지 (10 msg/s 한도)
 
@@ -267,7 +269,7 @@ $('connBtn').addEventListener('click', () => {
 
   client.on('connect', () => {
     상태표시('연결됨 ✔', 'on');
-    client.subscribe([T_SENSOR, T_BOARD, T_DOOR]);   // 재접속 때도 다시 구독
+    client.subscribe([T_SENSOR, T_BOARD, T_DOOR, T_DOOR_ST]);   // 재접속 때도 다시 구독
   });
   client.on('reconnect', () => 상태표시('재연결 중…', ''));
   client.on('offline',   () => 상태표시('연결 끊김', 'err'));
@@ -278,6 +280,11 @@ $('connBtn').addEventListener('click', () => {
     if (topic === T_BOARD) {
       $('boardState').textContent = text;
       $('boardDot').className = 'dot ' + (text === 'online' ? 'on' : 'err');
+      return;
+    }
+    if (topic === T_DOOR_ST) {                       // 출입문 노드 살아 있음/꺼짐
+      $('doorState').textContent = text;
+      $('doorDot').className = 'dot ' + (text === 'online' ? 'on' : 'err');
       return;
     }
     if (topic === T_DOOR) {                          // 출입문 노드(리드 스위치)
