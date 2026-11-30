@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>매장 마감 트윈 (신상용)</title>
+<!-- 출발점: 수업 예제 W07 twin-subscribe.html 을 복사해 고침 -->
+<style>
+  html, body { margin:0; height:100%; overflow:hidden;
+    font-family: system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; }
+  #안내 { position:fixed; left:0; right:0; top:0; z-index:10;
+    background:rgba(20,24,32,.85); color:#fff; padding:8px 14px; font-size:13px; line-height:1.5; }
+  #안내 b { color:#7fd1ff; }
+  #패널 { position:fixed; left:12px; top:64px; z-index:10; width:260px; max-height:calc(100% - 80px); overflow:auto;
+    background:rgba(20,24,32,.9); color:#eef2f8; border:1px solid #2e3849; border-radius:12px; padding:12px 14px; box-sizing:border-box; }
+  #패널 h2 { font-size:13px; margin:0 0 8px; color:#7fd1ff; font-weight:600; }
+  label { font-size:12px; color:#9fb0c6; display:block; margin:6px 0 4px; }
+  input[type=password], input[type=text] { width:100%; font:inherit; font-size:15px; padding:8px; border-radius:8px;
+    border:1px solid #2e3849; background:#0e1219; color:#fff; box-sizing:border-box; }
+  input[type=range] { width:100%; }
+  button { width:100%; font:inherit; font-size:14px; font-weight:700; padding:10px; margin-top:8px;
+    border:0; border-radius:10px; background:#2f6fed; color:#fff; cursor:pointer; }
+  button:hover { background:#1f57c8; }
+  button.gray { background:#3a4657; }
+  button.on { background:#c27c0e; }
+  .row { display:flex; justify-content:space-between; padding:3px 0; font-size:13px; }
+  .row .k { color:#9fb0c6; }
+  .row .v { font-variant-numeric:tabular-nums; font-weight:700; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#666; margin-right:6px; }
+  .dot.on { background:#37d67a; box-shadow:0 0 8px #37d67a; }
+  .dot.err { background:#ff7676; }
+  hr { border:0; border-top:1px solid #2e3849; margin:10px 0; }
+  #payload { font-family: ui-monospace,Menlo,Consolas,monospace; font-size:11px; color:#9fe8b4;
+    background:#0e1219; border-radius:7px; padding:8px; word-break:break-all; line-height:1.5; margin-top:6px; }
+  #문상태 { position:fixed; right:12px; top:64px; z-index:10;
+    background:rgba(20,24,32,.9); color:#fff; border:1px solid #2e3849; border-radius:12px;
+    padding:10px 16px; font-size:20px; font-weight:800; }
+  #색 { display:inline-block; width:14px; height:14px; border-radius:50%; vertical-align:middle; margin-left:6px; border:1px solid #fff4; }
+  @media (max-width: 600px) {
+    #패널 { width:auto; right:12px; top:auto; bottom:12px; max-height:45%; }
+    #문상태 { font-size:16px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="안내">
+  <b>매장 마감 트윈</b> — 출입문·쇼케이스·전등·환풍기를 감시하는 매장의 디지털 트윈(박스 모델).
+  ESP32 보드를 기울이면 트윈의 <b>보드 모형</b>이 따라 기울고, <b>문 각도 슬라이더</b>를 움직이면 실제 보드 LED 색이 바뀝니다.
+</div>
+
+<div id="패널">
+  <h2>MQTT 연결 (EMQX Cloud)</h2>
+  <label>사용자 이름</label>
+  <input id="userInput" type="text" value="2200-page" autocomplete="username">
+  <label>비밀번호 (이 브라우저에만 저장)</label>
+  <input id="pwInput" type="password" autocomplete="current-password">
+  <button id="connBtn">연결</button>
+  <button id="disconnBtn" class="gray" style="display:none">연결 끊기</button>
+  <div class="row" style="margin-top:8px"><span class="k"><span class="dot" id="dot"></span>브로커</span><span class="v" id="connState">대기 중</span></div>
+  <div class="row"><span class="k"><span class="dot" id="boardDot"></span>ESP32 보드</span><span class="v" id="boardState">–</span></div>
+  <div class="row"><span class="k">지연(latency)</span><span class="v" id="latency">– ms</span></div>
+  <div class="row"><span class="k">수신 속도</span><span class="v" id="rate">0 /s</span></div>
+  <div id="payload">아직 받은 값이 없습니다.</div>
+  <hr>
+  <h2>문 각도 → 보드 LED (트윈 → ESP32)</h2>
+  <label>문 각도: <b id="angleText">0</b>° <span id="색"></span></label>
+  <input id="angleSlider" type="range" min="0" max="90" step="1" value="0">
+  <div style="font-size:11px;color:#9fb0c6;margin-top:4px">0° 파랑 → 90° 빨강 (연결돼 있으면 보드 LED도 같이 바뀜)</div>
+  <hr>
+  <h2>보드 없이 테스트</h2>
+  <button id="simBtn" class="gray">기울기 시뮬레이션 켜기</button>
+</div>
+
+<div id="문상태">문 닫힘</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js"></script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/* =====================================================================
+   ①  설정 — 브로커·토픽 (비밀번호는 코드에 넣지 않음)
+   ===================================================================== */
+const BROKER = 'wss://ef62721d.ala.asia-southeast1.emqxsl.com:8084/mqtt';
+const ID = '2200';
+const T_SENSOR = `khu/pcomp/${ID}/sensor`;        // 보드 → 트윈 (과제 ①)
+const T_CMD    = `khu/pcomp/${ID}/cmd`;           // 트윈 → 보드 (과제 ②)
+const T_BOARD  = `khu/pcomp/${ID}/twin/status`;   // 보드 online/offline (retain + LWT)
+const T_DOOR   = `khu/pcomp/${ID}/door/state`;    // 출입문 노드 0/1 (retain)
+const DOOR_OPEN_VALUE = '1';                      // 리드 스위치가 오면 실제 방향 확인할 것
+const SEND_MS = 200;                              // cmd 발행은 200ms에 한 번까지 (10 msg/s 한도)
+
+/* =====================================================================
+   ②  박스 매장 (치수는 임시 — 매장 실측 후 고칠 것)
+   ===================================================================== */
+const ROOM = { width: 6, depth: 5, height: 2.7 };
+const OBJECTS = [
+  { name: '카운터',     size: [1.6, 1.0, 0.6], pos: [ 1.6, 0.50,  0.6], color: 0x8b5a2b },
+  { name: '쇼케이스',   size: [1.2, 1.9, 0.7], pos: [-2.3, 0.95, -2.1], color: 0x9fc6e0 },
+  { name: '진열대1',    size: [2.0, 1.4, 0.5], pos: [-0.6, 0.70, -0.6], color: 0xc9a46c },
+  { name: '진열대2',    size: [2.0, 1.4, 0.5], pos: [-0.6, 0.70,  0.8], color: 0xc9a46c },
+  { name: '스위치판',   size: [0.25, 0.35, 0.05], pos: [2.9, 1.3, -2.47], color: 0xffffff },
+];
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xdfe6ef);
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 100);
+camera.position.set(5.5, 4.5, 6);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1, 0);
+controls.enableDamping = true;
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+sun.position.set(4, 7, 5); sun.castShadow = true; scene.add(sun);
+
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.width, ROOM.depth),
+  new THREE.MeshStandardMaterial({ color: 0xe8e0d5 }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+
+function 벽만들기(w, h, pos, rotY) {
+  const 벽 = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
+    new THREE.MeshStandardMaterial({ color: 0xf5f2ec, side: THREE.DoubleSide }));
+  벽.position.set(...pos); 벽.rotation.y = rotY; 벽.receiveShadow = true; scene.add(벽);
+}
+벽만들기(ROOM.width, ROOM.height, [0, ROOM.height/2, -ROOM.depth/2], 0);
+벽만들기(ROOM.depth, ROOM.height, [-ROOM.width/2, ROOM.height/2, 0], Math.PI/2);
+const grid = new THREE.GridHelper(ROOM.width, ROOM.width, 0xaaaaaa, 0xcccccc);
+grid.position.y = 0.001; scene.add(grid);
+
+const objects = {};
+for (const item of OBJECTS) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(...item.size),
+    new THREE.MeshStandardMaterial({ color: item.color }));
+  mesh.position.set(...item.pos);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  scene.add(mesh); objects[item.name] = mesh;
+}
+
+// --- 출입문 (경첩에서 회전하도록 Group) — 앞쪽(손님 쪽) 오른편에 둠 ---
+const DOOR = { width: 0.9, height: 2.1, thickness: 0.05 };
+const door = new THREE.Group();
+door.position.set(ROOM.width/2 - 0.03, 0, 1.4);   // 오른쪽 벽 선 위의 경첩
+door.rotation.y = Math.PI / 2;
+const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(DOOR.width, DOOR.height, DOOR.thickness),
+  new THREE.MeshStandardMaterial({ color: 0x5b7c99, transparent: true, opacity: 0.85 }));
+doorPanel.position.set(DOOR.width/2, DOOR.height/2, 0);
+doorPanel.castShadow = true;
+door.add(doorPanel);
+scene.add(door);
+
+// --- ESP32 보드 모형 (카운터 위) — 과제 ①: 실제 보드 기울기를 따라 함 ---
+const board = new THREE.Group();
+board.position.set(1.6, 1.25, 0.6);
+const pcb = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.04, 0.8),
+  new THREE.MeshStandardMaterial({ color: 0x1f3b8c }));
+pcb.castShadow = true;
+board.add(pcb);
+const ledMat = new THREE.MeshStandardMaterial({ color: 0x0000ff, emissive: 0x0000ff, emissiveIntensity: 0.8 });
+const ledMesh = new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 12), ledMat);
+ledMesh.position.set(0.12, 0.05, -0.28);
+board.add(ledMesh);
+scene.add(board);
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+/* =====================================================================
+   ③  값 → 3D 반영 (목표값을 향해 조금씩 따라가기 = 보간)
+   ===================================================================== */
+const 라디안 = (d) => d * Math.PI / 180;
+let 목표 = { beta: 0, gamma: 0 };
+let 목표문각도 = 0, 현재문각도 = 0;
+
+function 센서반영(d) {            // 보드가 보낸 기울기 → 보드 모형
+  if (typeof d.beta === 'number')  목표.beta  = d.beta;
+  if (typeof d.gamma === 'number') 목표.gamma = d.gamma;
+}
+
+// 문 각도 → LED 색 (보드 main 의 on_cmd 와 같은 규칙: 0° 파랑 → 90° 빨강)
+function 각도색(angle) {
+  const k = Math.max(0, Math.min(1, angle / 90));
+  return new THREE.Color(k, 0, 1 - k);
+}
+function 문각도설정(angle) {
+  목표문각도 = angle;
+  $('angleSlider').value = angle;
+  $('angleText').textContent = angle;
+  const c = 각도색(angle);
+  $('색').style.background = '#' + c.getHexString();
+  ledMat.color.copy(c); ledMat.emissive.copy(c);
+}
+
+const 문상태Div = document.getElementById('문상태');
+let 이전상태 = null;
+function 문상태갱신() {
+  const 글자 = 현재문각도 > 10 ? '문 열림' : '문 닫힘';
+  if (글자 !== 이전상태) {
+    이전상태 = 글자;
+    문상태Div.textContent = 글자;
+    문상태Div.style.color = 글자 === '문 열림' ? '#ffb020' : '#ffffff';
+  }
+}
+
+// 보드 없이 테스트: 시뮬레이션 켜면 가짜 기울기가 계속 바뀜
+let 시뮬 = false;
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  if (시뮬) {
+    const s = now / 1000;
+    목표.beta = 30 * Math.sin(s);
+    목표.gamma = 25 * Math.sin(s * 0.7);
+  }
+  board.rotation.x += (라디안(-목표.beta)  - board.rotation.x) * 0.2;
+  board.rotation.z += (라디안(목표.gamma)  - board.rotation.z) * 0.2;
+  현재문각도 += (목표문각도 - 현재문각도) * 0.15;
+  door.rotation.y = Math.PI / 2 + 라디안(현재문각도);
+  문상태갱신();
+  controls.update();
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(animate);
+
+/* =====================================================================
+   ④  MQTT — 구독(sensor·보드 상태·출입문) + 발행(cmd)
+   ===================================================================== */
+const $ = (id) => document.getElementById(id);
+try { $('pwInput').value = localStorage.getItem('store_twin_pw') || ''; } catch (e) {}
+
+let client = null, 최근수신 = [];
+function 상태표시(글자, 종류) {
+  $('connState').textContent = 글자;
+  $('dot').className = 'dot' + (종류 ? ' ' + 종류 : '');
+}
+
+$('connBtn').addEventListener('click', () => {
+  const user = $('userInput').value.trim();
+  const pw = $('pwInput').value;
+  if (!pw) { alert('EMQX 비밀번호를 입력하세요.'); return; }
+  try { localStorage.setItem('store_twin_pw', pw); } catch (e) {}
+
+  상태표시('연결 중…', '');
+  client = mqtt.connect(BROKER, {
+    clientId: 'twin-' + ID + '-' + Math.random().toString(16).slice(2, 8),
+    username: user, password: pw,
+    reconnectPeriod: 2000, connectTimeout: 8000, clean: true
+  });
+
+  client.on('connect', () => {
+    상태표시('연결됨 ✔', 'on');
+    client.subscribe([T_SENSOR, T_BOARD, T_DOOR]);   // 재접속 때도 다시 구독
+  });
+  client.on('reconnect', () => 상태표시('재연결 중…', ''));
+  client.on('offline',   () => 상태표시('연결 끊김', 'err'));
+  client.on('error', (e) => 상태표시('오류: ' + e.message, 'err'));
+
+  client.on('message', (topic, payload) => {
+    const text = payload.toString();
+    if (topic === T_BOARD) {
+      $('boardState').textContent = text;
+      $('boardDot').className = 'dot ' + (text === 'online' ? 'on' : 'err');
+      return;
+    }
+    if (topic === T_DOOR) {                          // 출입문 노드(리드 스위치)
+      문각도설정(text === DOOR_OPEN_VALUE ? 90 : 0);
+      return;
+    }
+    // T_SENSOR
+    let d;
+    try { d = JSON.parse(text); } catch (e) { return; }
+    if (시뮬) return;
+    센서반영(d);
+    $('payload').textContent = `beta ${d.beta} · gamma ${d.gamma}`;
+    if (d.t) $('latency').textContent = (Date.now() - d.t) + ' ms';
+    const now = performance.now();
+    최근수신.push(now);
+    while (최근수신.length && now - 최근수신[0] > 1000) 최근수신.shift();
+    $('rate').textContent = 최근수신.length + ' /s';
+  });
+
+  $('connBtn').style.display = 'none';
+  $('disconnBtn').style.display = 'block';
+});
+
+$('disconnBtn').addEventListener('click', () => {
+  if (client) { client.end(true); client = null; }
+  상태표시('연결 끊음', '');
+  $('disconnBtn').style.display = 'none';
+  $('connBtn').style.display = 'block';
+});
+
+/* ---- 과제 ②: 슬라이더 → 문이 움직이고 → cmd 발행 (바뀐 때만, 200ms에 한 번까지) ---- */
+let 보낼각도 = null, 마지막보낸각도 = null;
+$('angleSlider').addEventListener('input', (e) => {
+  const a = Number(e.target.value);
+  문각도설정(a);
+  보낼각도 = a;
+});
+setInterval(() => {
+  if (!client || !client.connected) return;
+  if (보낼각도 === null || 보낼각도 === 마지막보낸각도) return;
+  client.publish(T_CMD, JSON.stringify({ angle: 보낼각도 }));
+  마지막보낸각도 = 보낼각도;
+}, SEND_MS);
+
+$('simBtn').addEventListener('click', () => {
+  시뮬 = !시뮬;
+  $('simBtn').textContent = 시뮬 ? '기울기 시뮬레이션 끄기' : '기울기 시뮬레이션 켜기';
+  $('simBtn').className = 시뮬 ? 'on' : 'gray';
+  if (!시뮬) { 목표.beta = 0; 목표.gamma = 0; }
+});
+
+문각도설정(0);
+window.twin = { scene, camera, renderer, objects, door, board };
+</script>
+</body>
+</html>
