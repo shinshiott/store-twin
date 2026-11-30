@@ -60,6 +60,7 @@
   <div class="row" style="margin-top:8px"><span class="k"><span class="dot" id="dot"></span>브로커</span><span class="v" id="connState">대기 중</span></div>
   <div class="row"><span class="k"><span class="dot" id="boardDot"></span>보드(기울기·LED)</span><span class="v" id="boardState">–</span></div>
   <div class="row"><span class="k"><span class="dot" id="doorDot"></span>출입문 노드</span><span class="v" id="doorState">–</span></div>
+  <div class="row"><span class="k">출입문</span><span class="v" id="doorSince">–</span></div>
   <div class="row"><span class="k">지연(latency)</span><span class="v" id="latency">– ms</span></div>
   <div class="row"><span class="k">수신 속도</span><span class="v" id="rate">0 /s</span></div>
   <div id="payload">아직 받은 값이 없습니다.</div>
@@ -288,7 +289,16 @@ $('connBtn').addEventListener('click', () => {
       return;
     }
     if (topic === T_DOOR) {                          // 출입문 노드(리드 스위치)
-      문각도설정(text === DOOR_OPEN_VALUE ? 90 : 0);
+      // 4단계부터 JSON {"door":1,"since_door":초,"t":ms}, 예전 "0"/"1" 글자도 받음
+      let v = text, since = null;
+      if (text.startsWith('{')) {
+        try { const d = JSON.parse(text); v = String(d.door); since = d.since_door; }
+        catch (e) { return; }
+      }
+      const 열림 = (v === DOOR_OPEN_VALUE);
+      문각도설정(열림 ? 90 : 0);
+      const 시각 = since ? new Date(since * 1000).toLocaleTimeString('ko-KR', {hour: '2-digit', minute: '2-digit'}) + '부터' : '';
+      $('doorSince').textContent = (열림 ? '열림' : '닫힘') + (시각 ? ' · ' + 시각 : '');
       return;
     }
     // T_SENSOR
