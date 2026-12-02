@@ -11,6 +11,9 @@
   #안내 { position:fixed; left:0; right:0; top:0; z-index:10;
     background:rgba(20,24,32,.85); color:#fff; padding:8px 14px; font-size:13px; line-height:1.5; }
   #안내 b { color:#7fd1ff; }
+  #점검줄 { font-size:15px; font-weight:800; margin-bottom:2px; }
+  #점검줄.ok { color:#37d67a; } #점검줄.warn { color:#ffb020; } #점검줄.crit { color:#ff7676; }
+  #점검목록 { font-size:12px; color:#ffd9a0; }
   #패널 { position:fixed; left:12px; top:64px; z-index:10; width:260px; max-height:calc(100% - 80px); overflow:auto;
     background:rgba(20,24,32,.9); color:#eef2f8; border:1px solid #2e3849; border-radius:12px; padding:12px 14px; box-sizing:border-box; }
   #패널 h2 { font-size:13px; margin:0 0 8px; color:#7fd1ff; font-weight:600; }
@@ -45,6 +48,8 @@
 <body>
 
 <div id="안내">
+  <div id="점검줄">마감 점검: 연결 전</div>
+  <div id="점검목록"></div>
   <b>매장 마감 트윈</b> — 출입문·쇼케이스·전등·환풍기를 감시하는 매장의 디지털 트윈(박스 모델).
   ESP32 보드를 기울이면 트윈의 <b>보드 모형</b>이 따라 기울고, <b>문 각도 슬라이더</b>를 움직이면 실제 보드 LED 색이 바뀝니다.
 </div>
@@ -61,6 +66,11 @@
   <div class="row"><span class="k"><span class="dot" id="boardDot"></span>보드(기울기·LED)</span><span class="v" id="boardState">–</span></div>
   <div class="row"><span class="k"><span class="dot" id="doorDot"></span>출입문 노드</span><span class="v" id="doorState">–</span></div>
   <div class="row"><span class="k">출입문</span><span class="v" id="doorSince">–</span></div>
+  <div class="row"><span class="k"><span class="dot" id="showDot"></span>쇼케이스 노드</span><span class="v" id="showState">–</span></div>
+  <div class="row"><span class="k">쇼케이스 온도</span><span class="v" id="showTemp">–</span></div>
+  <div class="row"><span class="k"><span class="dot" id="lfDot"></span>전등·환풍기 노드</span><span class="v" id="lfState">–</span></div>
+  <div class="row"><span class="k">전등</span><span class="v" id="lightSince">–</span></div>
+  <div class="row"><span class="k">환풍기</span><span class="v" id="fanSince">–</span></div>
   <div class="row"><span class="k">지연(latency)</span><span class="v" id="latency">– ms</span></div>
   <div class="row"><span class="k">수신 속도</span><span class="v" id="rate">0 /s</span></div>
   <div id="payload">아직 받은 값이 없습니다.</div>
@@ -100,7 +110,23 @@ const T_CMD    = `khu/pcomp/${ID}/cmd`;           // 트윈 → 보드 (과제 �
 const T_BOARD  = `khu/pcomp/${ID}/twin/status`;   // 보드 online/offline (retain + LWT)
 const T_DOOR   = `khu/pcomp/${ID}/door/state`;    // 출입문 노드 0/1 (retain)
 const T_DOOR_ST = `khu/pcomp/${ID}/door/status`;  // 출입문 노드 online/offline (retain + LWT)
-const DOOR_OPEN_VALUE = '1';                      // 리드 스위치가 오면 실제 방향 확인할 것
+const DOOR_OPEN_VALUE = '1';                      // 노드가 1 = 열림으로 보냄 (12/2 리드 스위치 NC → 노드에서 뒤집음)
+const T_SHOW    = `khu/pcomp/${ID}/showcase/state`;   // 쇼케이스 노드 {"temp":..}
+const T_SHOW_ST = `khu/pcomp/${ID}/showcase/status`;
+const T_LF      = `khu/pcomp/${ID}/lightfan/state`;   // 전등·환풍기 노드 {"light","fan","since_*"}
+const T_LF_ST   = `khu/pcomp/${ID}/lightfan/status`;
+
+/* ---- 마감 점검 규칙 (12/2 [실피컴4]: 사용자가 알려 준 매장 운영 방식으로 정함) ----
+   - 영업 중엔 문을 계속 열어 두고, 마감할 땐 다 끄고 나가면서 문을 닫음
+     → "문이 닫힘 = 마감(또는 사장님이 들렀다 나감)". 종료 시각이 매일 달라서 시각 대신 문 닫힘을 기준으로 함
+   - 화~토 영업(19~20시 오픈), 일·월 휴무 */
+const CLOSE_GRACE_S = 60;          // 문 닫히고 이만큼 지나도 켜져 있으면 확인 필요 (센서 늦게 오는 여유)
+const TEMP_STALE_S  = 180;         // 쇼케이스 온도가 이만큼 안 오면 센서 확인
+const NODE_STALE_S  = 40;          // online인데 하트비트(10초)가 이만큼 끊기면 응답 없음
+const OPEN_DAYS = [2, 3, 4, 5, 6]; // 화~토 (0=일요일)
+const SURE_OPEN = [21, 24];        // 이 시간엔 확실히 영업 중 → 문이 계속 닫혀 있으면 센서 점검/휴무
+const SHOWCASE_MAX = null;         // 쇼케이스 정상 최고 온도 — 설치 후 측정값으로 정함 (그 전엔 판정 안 함)
+const SHOWCASE_LONG_MIN = 30;      // 최고 온도보다 높은 상태가 이만큼(분) 계속되면 빨강 — 임시값, 압축기 한 주기 길이를 잰 뒤 정함
 const SEND_MS = 200;                              // cmd 발행은 200ms에 한 번까지 (10 msg/s 한도)
 
 /* =====================================================================
@@ -250,6 +276,79 @@ const $ = (id) => document.getElementById(id);
 try { $('pwInput').value = localStorage.getItem('store_twin_pw') || ''; } catch (e) {}
 
 let client = null, 최근수신 = [];
+
+/* =====================================================================
+   ⑤  마감 점검 — 노드 3대의 마지막 상태로 1초마다 판정 (synthetic sensor)
+   ===================================================================== */
+const 노드 = {
+  door:     { 이름: '출입문',      status: null, d: null, last: 0 },
+  showcase: { 이름: '쇼케이스',    status: null, d: null, last: 0, tempAt: 0 },
+  lightfan: { 이름: '전등·환풍기', status: null, d: null, last: 0 },
+};
+const 시분 = (sec) => new Date(sec * 1000).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+function 켜짐글자(v, since) {
+  if (v === undefined) return '–';
+  return (v ? '켜짐' : '꺼짐') + (since ? ' · ' + 시분(since) + '부터' : '');
+}
+
+function 마감점검() {
+  const 항목 = [];                    // { 등급: 'crit' | 'warn', 글: '...' }
+  const 지금 = Date.now();
+
+  // ① 노드 오프라인 / 응답 없음 (정전일 수도 있음 → 즉시 조치)
+  for (const n of Object.values(노드)) {
+    if (n.status === 'offline') 항목.push({ 등급: 'crit', 글: `${n.이름} 노드 오프라인` });
+    else if (n.status === 'online' && n.last && 지금 - n.last > NODE_STALE_S * 1000)
+      항목.push({ 등급: 'warn', 글: `${n.이름} 노드 응답 없음` });
+  }
+
+  const 문 = 노드.door.d;
+  const 닫힌지 = (문 && 문.door === 0 && 문.since_door) ? 지금 / 1000 - 문.since_door : null;
+
+  // ② 마감 = 문이 닫힘. 닫히고 1분 지났는데 전등·환풍기가 켜져 있으면 확인 필요
+  const lf = 노드.lightfan.d;
+  if (닫힌지 !== null && 닫힌지 >= CLOSE_GRACE_S && lf && 노드.lightfan.status === 'online') {
+    if (lf.light === 1) 항목.push({ 등급: 'warn', 글: `마감 후 전등 켜짐 (${시분(문.since_door)} 문 닫힘)` });
+    if (lf.fan === 1)   항목.push({ 등급: 'warn', 글: `마감 후 환풍기 켜짐 (${시분(문.since_door)} 문 닫힘)` });
+  }
+
+  // ③ 쇼케이스: 온도가 안 들어옴 / (기준값을 정한 뒤) 너무 높음
+  const sc = 노드.showcase;
+  if (sc.status === 'online') {
+    if (지금 - sc.tempAt > TEMP_STALE_S * 1000) 항목.push({ 등급: 'warn', 글: '쇼케이스 온도가 안 들어옴 (센서 선 확인)' });
+    else if (SHOWCASE_MAX !== null && sc.d.temp > SHOWCASE_MAX) {
+      if (!sc.highSince) sc.highSince = 지금;                     // 높아지기 시작한 때 (이 페이지가 본 시점부터)
+      const 분 = Math.floor((지금 - sc.highSince) / 60000);
+      if (분 >= SHOWCASE_LONG_MIN)
+        항목.push({ 등급: 'crit', 글: `쇼케이스 온도 높음 ${sc.d.temp}°C가 ${분}분째 계속 (전원 차단 의심)` });
+      else
+        항목.push({ 등급: 'warn', 글: `쇼케이스 온도 높음 ${sc.d.temp}°C (지켜보는 중)` });
+    }
+    else sc.highSince = 0;                                         // 정상으로 내려오면 초기화
+  }
+
+  // ④ 확실한 영업 시간(화~토 21~24시)인데 문이 1시간 넘게 닫힘 → 리드 스위치 선 끊김(닫힘으로 보임) 또는 휴무
+  const t = new Date();
+  if (OPEN_DAYS.includes(t.getDay()) && t.getHours() >= SURE_OPEN[0] && t.getHours() < SURE_OPEN[1]
+      && 닫힌지 !== null && 닫힌지 > 3600)
+    항목.push({ 등급: 'warn', 글: '영업 시간인데 문이 계속 닫힘 (출입문 센서 점검 또는 휴무)' });
+
+  // 화면: 맨 위 한 줄 요약 + 아래 목록
+  const 줄 = $('점검줄');
+  if (!client || !client.connected) { 줄.textContent = '마감 점검: 연결 전'; 줄.className = ''; $('점검목록').textContent = ''; }
+  else if (항목.length === 0) { 줄.textContent = '마감 점검: 이상 없음 ✔'; 줄.className = 'ok'; $('점검목록').textContent = ''; }
+  else {
+    const 급함 = 항목.some((x) => x.등급 === 'crit');
+    줄.textContent = `마감 점검: 확인 필요 ${항목.length}건`;
+    줄.className = 급함 ? 'crit' : 'warn';
+    $('점검목록').textContent = 항목.map((x) => (x.등급 === 'crit' ? '🔴 ' : '🟠 ') + x.글).join('  ·  ');
+  }
+
+  // 쇼케이스 온도 표시 (몇 초 전 값인지)
+  if (sc.d && typeof sc.d.temp === 'number')
+    $('showTemp').textContent = `${sc.d.temp}°C · ${Math.round((지금 - sc.tempAt) / 1000)}초 전`;
+}
+setInterval(마감점검, 1000);
 function 상태표시(글자, 종류) {
   $('connState').textContent = 글자;
   $('dot').className = 'dot' + (종류 ? ' ' + 종류 : '');
@@ -270,7 +369,7 @@ $('connBtn').addEventListener('click', () => {
 
   client.on('connect', () => {
     상태표시('연결됨 ✔', 'on');
-    client.subscribe([T_SENSOR, T_BOARD, T_DOOR, T_DOOR_ST]);   // 재접속 때도 다시 구독
+    client.subscribe([T_SENSOR, T_BOARD, T_DOOR, T_DOOR_ST, T_SHOW, T_SHOW_ST, T_LF, T_LF_ST]);   // 재접속 때도 다시 구독
   });
   client.on('reconnect', () => 상태표시('재연결 중…', ''));
   client.on('offline',   () => 상태표시('연결 끊김', 'err'));
@@ -283,9 +382,24 @@ $('connBtn').addEventListener('click', () => {
       $('boardDot').className = 'dot ' + (text === 'online' ? 'on' : 'err');
       return;
     }
-    if (topic === T_DOOR_ST) {                       // 출입문 노드 살아 있음/꺼짐
-      $('doorState').textContent = text;
-      $('doorDot').className = 'dot ' + (text === 'online' ? 'on' : 'err');
+    if (topic === T_DOOR_ST || topic === T_SHOW_ST || topic === T_LF_ST) {   // 노드 살아 있음/꺼짐
+      const n = topic.split('/')[3];
+      노드[n].status = text;
+      const ids = { door: ['doorState', 'doorDot'], showcase: ['showState', 'showDot'], lightfan: ['lfState', 'lfDot'] }[n];
+      $(ids[0]).textContent = text;
+      $(ids[1]).className = 'dot ' + (text === 'online' ? 'on' : 'err');
+      return;
+    }
+    if (topic === T_SHOW || topic === T_LF) {
+      let d;
+      try { d = JSON.parse(text); } catch (e) { return; }
+      const n = topic === T_SHOW ? 'showcase' : 'lightfan';
+      노드[n].d = d; 노드[n].last = Date.now();
+      if (n === 'showcase' && typeof d.temp === 'number') { 노드.showcase.tempAt = Date.now(); }
+      if (n === 'lightfan') {
+        $('lightSince').textContent = 켜짐글자(d.light, d.since_light);
+        $('fanSince').textContent = 켜짐글자(d.fan, d.since_fan);
+      }
       return;
     }
     if (topic === T_DOOR) {                          // 출입문 노드(리드 스위치)
@@ -296,8 +410,9 @@ $('connBtn').addEventListener('click', () => {
         catch (e) { return; }
       }
       const 열림 = (v === DOOR_OPEN_VALUE);
+      노드.door.d = { door: 열림 ? 1 : 0, since_door: since }; 노드.door.last = Date.now();
       문각도설정(열림 ? 90 : 0);
-      const 시각 = since ? new Date(since * 1000).toLocaleTimeString('ko-KR', {hour: '2-digit', minute: '2-digit'}) + '부터' : '';
+      const 시각 = since ? new Date(since * 1000).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) + '부터' : '';
       $('doorSince').textContent = (열림 ? '열림' : '닫힘') + (시각 ? ' · ' + 시각 : '');
       return;
     }
