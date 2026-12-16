@@ -55,6 +55,7 @@
   .이름표 { font-size:12px; font-weight:700; padding:3px 7px; border-radius:7px; background:rgba(12,16,22,.78);
     border:1px solid #3a4657; color:#fff; white-space:nowrap; pointer-events:none; }
   .이름표.warn { border-color:#ffb020; color:#ffd48a; } .이름표.crit { border-color:#ff7676; color:#ffb0b0; }
+  body.눈높이 .구역이름 { display:none; }   /* 사람 눈높이 시점에선 벽 너머 구역 이름을 숨김 */
   .구역이름 { font-size:13px; font-weight:800; color:rgba(255,255,255,.55); pointer-events:none; letter-spacing:1px; }
   @media (max-width: 700px) {
     #연결 { top:auto; bottom:70px; width:auto; right:12px; }
@@ -178,10 +179,12 @@ const ZR = [T, T + 2.1, T + 2.1 + 5.6, T + 2.1 + 5.6 + 7.0, B];   // 가로줄 �
 const ZONES = [   // 평면도_치수.png (사용자 그림 — 세부 위치는 대략)
   { id: 'kitchen',  이름: '주방',          x: [L, MID],    z: [ZR[0], ZR[1]], color: 0x6d737e },
   { id: 'upper',    이름: '위쪽 테이블',    x: [MID, R],    z: [ZR[0], ZR[1]], color: 0x557478, y: 0.4 },
-  { id: 'counter',  이름: '카운터',        x: [L, MID],    z: [ZR[1], ZR[2]], color: 0x9a7448, 버튼: true },
+  { id: 'counter',  이름: '카운터',        x: [L, MID],    z: [ZR[1], ZR[2]], color: 0x9a7448, 버튼: true,
+    view: { pos: [L + 1.85, 1.6, ZR[2] - 3.0], target: [L + 1.85, 1.0, ZR[2] - 0.4] } },   // 눈높이 1.6m에서 쇼케이스 정면
   { id: 'toilet',   이름: '화장실',        x: [L, L + 2.5], z: [ZR[2], 2.8],  color: 0xb8a24f },
   { id: 'hallway',  이름: '',              x: [L + 2.5, MID], z: [ZR[2], 2.8], color: 0xc7b27a },
-  { id: 'entrance', 이름: '입구',          x: [L, MID],    z: [2.8, ZR[3]],   color: 0xc7b27a, 버튼: true },
+  { id: 'entrance', 이름: '입구',          x: [L, MID],    z: [2.8, ZR[3]],   color: 0xc7b27a, 버튼: true,
+    view: { pos: [MID - 0.3, 1.6, 3.8], target: [L, 1.2, 3.8] } },   // 눈높이 1.6m에서 출입문 정면
   { id: 'stage',    이름: '소공연장',      x: [L, MID],    z: [ZR[3], ZR[4]], color: 0x7a5c99, 버튼: true },
   { id: 'hall',     이름: '홀',            x: [MID, R],    z: [ZR[1], ZR[3]], color: 0x4f6b54, 버튼: true },
   { id: 'dj',       이름: 'DJ',            x: [MID, R],    z: [ZR[3], ZR[4]], color: 0x6e5050, y: 0.4 },   // 홀보다 한 단 높음(계단)
@@ -202,7 +205,7 @@ const TABLES = [
 ];
 const BAR = { x: -1.45, z: -4.05, w: 1.0, d: 3.6, h: 1.1 };   // Bar 카운터
 // 출입문: 폭 92 × 높이 206cm, 매장 바닥보다 32cm 높음, 바깥으로 열림, 경첩은 안에서 봤을 때 오른쪽 (12/12 실측)
-const DOOR = { w: 0.92, h: 2.06, t: 0.05, step: 0.32, zCenter: 3.25 };
+const DOOR = { w: 0.92, h: 2.06, t: 0.05, step: 0.32, zCenter: 3.8 };   // 화장실 아래 벽(z=2.8)과 안 겹치게 (사용자 12/17 06:00)
 // 설비 위치·크기 (크기 = 모델을 맞출 바운딩 박스 [가로, 높이, 깊이])
 const EQUIP = {
   showcase: { 이름: '쇼케이스', pos: [L + 1.85, 0, ZR[2] - 0.4], size: [0.7, 1.9, 0.7], rotY: Math.PI, zone: 'counter' },   // 70×70×190 실측
@@ -244,7 +247,7 @@ controls.target.set(...VIEW_ALL.target);
 controls.enableDamping = true;
 controls.enablePan = true;
 controls.screenSpacePanning = false;     // 끌기 이동은 바닥과 나란히
-controls.maxPolarAngle = Math.PI * 0.45; // 바닥 아래로 못 내려감
+controls.maxPolarAngle = Math.PI * 0.49; // 바닥 아래로 못 내려감 (눈높이 시점은 거의 수평)
 controls.minDistance = 2.5;
 controls.maxDistance = 32;
 
@@ -633,8 +636,10 @@ const 구역버튼 = {};
 let 카메라목표 = null;
 function 구역가기(id) {
   for (const [k, b] of Object.entries(구역버튼)) b.classList.toggle('sel', k === id);
+  document.body.classList.toggle('눈높이', !!(ZONES.find((x) => x.id === id) || {}).view);
   if (id === 'all') { 카메라목표 = { pos: new THREE.Vector3(...VIEW_ALL.pos), target: new THREE.Vector3(...VIEW_ALL.target) }; return; }
   const z = ZONES.find((x) => x.id === id);
+  if (z.view) { 카메라목표 = { pos: new THREE.Vector3(...z.view.pos), target: new THREE.Vector3(...z.view.target) }; return; }   // 사람 눈높이 시점
   const cx = (z.x[0] + z.x[1]) / 2, cz = (z.z[0] + z.z[1]) / 2, 크기 = Math.max(z.x[1] - z.x[0], z.z[1] - z.z[0]);
   카메라목표 = { pos: new THREE.Vector3(cx + 크기 * 1.1 + 1, 크기 * 0.8 + 2.2, cz + 크기 * 0.25), target: new THREE.Vector3(cx - 0.3, 0.9, cz) };
 }
