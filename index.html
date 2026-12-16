@@ -184,7 +184,7 @@ const ZONES = [   // 평면도_치수.png (사용자 그림 — 세부 위치는
   { id: 'entrance', 이름: '입구',          x: [L, MID],    z: [2.8, ZR[3]],   color: 0xc7b27a, 버튼: true },
   { id: 'stage',    이름: '소공연장',      x: [L, MID],    z: [ZR[3], ZR[4]], color: 0x7a5c99, 버튼: true },
   { id: 'hall',     이름: '홀',            x: [MID, R],    z: [ZR[1], ZR[3]], color: 0x4f6b54, 버튼: true },
-  { id: 'dj',       이름: 'DJ',            x: [MID, R],    z: [ZR[3], ZR[4]], color: 0x6e5050 },
+  { id: 'dj',       이름: 'DJ',            x: [MID, R],    z: [ZR[3], ZR[4]], color: 0x6e5050, y: 0.4 },   // 홀보다 한 단 높음(계단)
 ];
 // 칸막이 [x1, z1, x2, z2] — 평면도 선
 const PARTS = [
@@ -193,7 +193,6 @@ const PARTS = [
   [L + 2.5, ZR[2], L + 2.5, -0.4], [L + 2.5, 0.4, L + 2.5, 2.8], [L, 0.84, L + 2.5, 0.84], [L, 2.8, L + 2.5, 2.8],   // 화장실 2칸
   [MID, ZR[2], MID, 2.8],                                                                 // 화장실 쪽 | 홀
   [L, ZR[3], L + 2.6, ZR[3]], [MID, ZR[3], MID, B],                                       // 소공연장
-  [MID, ZR[3], MID + 1.8, ZR[3]], [MID + 3.2, ZR[3], R, ZR[3]],                           // DJ 위 (가운데 계단)
 ];
 // 손님 테이블 [x, z, 가로, 깊이, 둥근가]
 const TABLES = [
