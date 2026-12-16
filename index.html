@@ -160,8 +160,8 @@ const TEMP_STALE_S  = 180;         // 쇼케이스 온도가 이만큼 안 오�
 const NODE_STALE_S  = 40;          // online인데 하트비트(10초)가 이만큼 끊기면 응답 없음
 const OPEN_DAYS = [2, 3, 4, 5, 6]; // 화~토 (0=일요일)
 const SURE_OPEN = [21, 24];        // 이 시간엔 확실히 영업 중
-const SHOWCASE_MAX = null;         // 쇼케이스 정상 최고 온도 — 로그로 정함 (그 전엔 판정 안 함)
-const SHOWCASE_LONG_MIN = 30;      // 높은 상태가 이만큼(분) 계속되면 빨강 (임시)
+const SHOWCASE_MAX = 8;            // 쇼케이스 정상 최고 온도(°C) — 12/15~17 32시간 기록: 99.9%가 2~8°C, 압축기가 7.0°C에서 켜짐
+const SHOWCASE_LONG_MIN = 60;      // 높은 상태가 이만큼(분) 계속되면 빨강 — 압축기 한 주기(약 54분)를 넘으면 스스로 못 내리는 것
 const LIGHT_TH = 250;              // 노드 ③ 전등 기준 (보드 config light_th와 같게 — 화면 표시용)
 const SEND_MS = 200;               // 과제 cmd 발행은 200ms에 한 번까지
 const DEMO = location.search.includes('demo');   // ?demo = 보드 없이 가짜 값으로 화면 시험
@@ -208,7 +208,7 @@ const DOOR = { w: 0.92, h: 2.06, t: 0.05, step: 0.32, zCenter: 3.25 };
 const EQUIP = {
   showcase: { 이름: '쇼케이스', pos: [L + 1.85, 0, ZR[2] - 0.4], size: [0.7, 1.9, 0.7], rotY: Math.PI, zone: 'counter' },   // 70×70×190 실측
   lamp:     { 이름: '천장 전등', pos: [L + 1.6, 2.5, 6.9], size: [1.2, 0.25, 1.2], rotY: 0, zone: 'stage' },               // 소공연장 1층 천장 250
-  fan:      { 이름: '환풍기',   pos: [L + 0.1, 1.95, 7.9], size: [1.1, 0.55, 0.2], rotY: Math.PI / 2, zone: 'stage' },        // 스위치와 같은 왼쪽 벽, 2개 나란히
+  fan:      { 이름: '환풍기',   pos: [L + 0.15, 1.85, 7.9], size: [1.1, 0.7, 0.25], rotY: Math.PI / 2, zone: 'stage' },        // 스위치와 같은 왼쪽 벽, 2개 나란히
   fanSwitch:{ 이름: '환풍기 스위치', pos: [L + 0.03, 1.3, 6.6], size: [0.08, 0.12, 0.04], rotY: Math.PI / 2, zone: 'stage' },
 };
 // Meshy GLB (없으면 박스 모형으로 보임). 출처: Meshy (CC BY 4.0) — README
@@ -359,14 +359,14 @@ const lampLight = new THREE.PointLight(0xffe2b0, 0, 10, 1.5);
   it.tag.obj.position.set(e.pos[0], e.pos[1] + 0.35, e.pos[2]);
 }
 // 환풍기 — 철제 틀 안 2개 나란히(사진 fan_1~3). 몸체(Meshy 또는 박스) + 날개 2벌(Three.js로 따로 만들어 회전)
-const fanBlades = [];
+const fanBlades = [], fanGrills = [];
 {
   const e = EQUIP.fan, it = 설비그룹('fan', e.이름, e.pos, e.rotY);
   const fb = new THREE.Group();
   const 철 = new THREE.MeshStandardMaterial({ color: 0xa9adb3, metalness: 0.4, roughness: 0.5 });
   fb.add(new THREE.Mesh(new THREE.BoxGeometry(e.size[0], e.size[1], 0.06), 철));
   it.group.add(fb); it.fallback = fb; it.mats = [철];
-  const 날개재질 = new THREE.MeshStandardMaterial({ color: 0xc4c8cc, metalness: 0.5, roughness: 0.35 });
+  const 날개재질 = new THREE.MeshStandardMaterial({ color: 0xc4c8cc, metalness: 0.5, roughness: 0.35, transparent: true, opacity: 0.85 });
   for (const dx of [-0.27, 0.27]) {
     const set = new THREE.Group();
     for (let i = 0; i < 4; i++) {
@@ -376,8 +376,8 @@ const fanBlades = [];
     }
     set.add(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.05, 16).rotateX(Math.PI / 2), 날개재질));
     const 망 = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.008, 6, 32), 철);
-    망.position.set(dx, 0, 0.1); it.group.add(망);
-    set.position.set(dx, 0, 0.07);
+    망.position.set(dx, 0, 0.1); it.group.add(망); fanGrills.push(망);
+    set.position.set(dx, 0, 0.16);
     it.group.add(set); fanBlades.push(set);
   }
   it.tag.obj.position.set(e.pos[0] + 0.4, e.pos[1] + 0.55, e.pos[2]);
@@ -432,7 +432,8 @@ function 모델불러오기(key, eqKey, opts = {}) {
     });
     if (it.fallback) it.group.remove(it.fallback);
     it.group.add(m);
-    it.mats = mats;
+    it.mats = mats; it.meshy = true;
+    if (key === 'fan') for (const g of fanGrills) g.visible = false;   // Meshy 모델에 망이 있음
     상태반영();
   }, undefined, () => { /* 파일이 아직 없으면 박스 모형 그대로 */ });
 }
@@ -463,7 +464,7 @@ function 상태반영() {
   목표문각도 = 문 && 문.door === 1 ? 90 : 0;
   // 2) 쇼케이스: 몸체가 판정 색으로 빛남
   const 색 = 쇼케이스색[노드.showcase.판정] ?? 0;
-  for (const m of equip.showcase.mats) if (m.emissive) { m.emissive.setHex(색); m.emissiveIntensity = 색 ? 0.45 : 0; }
+  for (const m of equip.showcase.mats) if (m.emissive) { m.emissive.setHex(색); m.emissiveIntensity = { ok: 0.15, warn: 0.3, crit: 0.4, stale: 0.1 }[노드.showcase.판정] || 0; }
   // 3) 전등: 켜짐 = 모델 빛남 + 점광원 + 매장 전체 밝음 / 꺼짐 = 어두워짐. 모름(노드 꺼짐)이면 밝기는 그대로
   const lf = 노드.lightfan.d, lfOn = 노드.lightfan.status === 'online';
   const 전등 = lf && lfOn ? lf.light : null;
@@ -674,7 +675,10 @@ function animate(now) {
   doorPivot.rotation.y = -라디안(현재문각도);
   // 환풍기 날개
   날개속도 += (목표날개속도 - 날개속도) * 0.04;
-  for (const f of fanBlades) f.rotation.z += 날개속도 * dt;
+  for (const f of fanBlades) {
+    f.rotation.z += 날개속도 * dt;
+    f.visible = !equip.fan.meshy || 날개속도 > 0.3;   // Meshy 모델의 날개는 멈춰 있으니, 켜졌을 때만 도는 날개를 앞에 겹침
+  }
   // 전등 → 장면 밝기
   현재밝기 += (목표밝기 - 현재밝기) * 0.06;
   hemi.intensity = 밝기.꺼짐.hemi + (밝기.켜짐.hemi - 밝기.꺼짐.hemi) * 현재밝기;
